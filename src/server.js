@@ -26,8 +26,7 @@ const postSchema = z.object({
     author: requiredString("L'auteur est requis.")
 });
 
-// Valide le corps de la requête : renvoie les données nettoyées,
-// ou envoie une réponse 400 et renvoie null
+// Valide le corps de la requête : renvoie les données nettoyées ou une réponse 400
 function validatePost(req, res) {
     const result = postSchema.safeParse(req.body);
     if (!result.success) {
@@ -42,13 +41,44 @@ app.get('/api/posts', (req, res) => {
     res.json(db.data.posts);
 });
 
-// GET /api/posts/stats - Nombre de posts et dernier post
-// (déclarée avant /:id pour ne pas être interceptée)
-app.get('/api/posts/stats', (req, res) => {
+// Renvoie la date ISO la plus récente pour un champ donné (null si aucune date)
+// Les posts dont le champ vaut null (ex. jamais modifiés) sont ignorés.
+const latestDate = (posts, field) =>
+    posts.reduce((max, p) => (p[field] && (max === null || p[field] > max) ? p[field] : max), null);
+
+// GET /api/stats/posts - Statistiques des posts
+app.get('/api/stats/posts', (req, res) => {
     const { posts } = db.data;
     res.json({
         count: posts.length,
-        last: posts.at(-1) ?? null
+        lastCreatedAt: latestDate(posts, 'createdAt'),
+        lastUpdatedAt: latestDate(posts, 'updatedAt')
+    });
+});
+
+// GET /api/stats/authors - Statistiques des auteurs
+app.get('/api/stats/authors', (req, res) => {
+    const { posts } = db.data;
+
+    // Nombre de posts par auteur : Map { auteur (en minuscules) => nombre }
+    const postsByAuthor = new Map();
+    for (const author of posts.map(p => p.author.toLocaleLowerCase('fr'))) {
+        postsByAuthor.set(author, (postsByAuthor.get(author) ?? 0) + 1);
+    }
+
+    // Auteur ayant le plus de posts (le premier rencontré en cas d'égalité)
+    let mostProlific = null;
+    for (const [name, postCount] of postsByAuthor) {
+        if (mostProlific === null || postCount > mostProlific.postCount) {
+            mostProlific = { name, postCount };
+        }
+    }
+
+    const count = postsByAuthor.size;
+    res.json({
+        count,
+        averagePosts: count === 0 ? 0 : Math.round((posts.length / count) * 100) / 100,
+        mostProlific
     });
 });
 
@@ -66,12 +96,11 @@ app.post('/api/posts', async (req, res) => {
     const data = validatePost(req, res);
     if (!data) return;
 
-    const now = new Date().toISOString();
     const post = {
         id: uuidv4(),
         ...data,
-        createdAt: now,
-        updatedAt: now
+        createdAt: new Date().toISOString(),
+        updatedAt: null
     };
 
     await db.update(({ posts }) => posts.push(post));
@@ -80,13 +109,13 @@ app.post('/api/posts', async (req, res) => {
 
 // PUT /api/posts/:id - Modification d'un post
 app.put('/api/posts/:id', async (req, res) => {
+    const data = validatePost(req, res);
+    if (!data) return;
+
     const post = db.data.posts.find(p => p.id === req.params.id);
     if (!post) {
         return res.status(404).json({ error: 'Post introuvable.' });
     }
-
-    const data = validatePost(req, res);
-    if (!data) return;
 
     Object.assign(post, data, { updatedAt: new Date().toISOString() });
 
@@ -103,15 +132,6 @@ app.delete('/api/posts/:id', async (req, res) => {
 
     await db.update(({ posts }) => posts.splice(index, 1));
     res.status(204).end();
-});
-
-// GET /api/stats/post - Statistique des post
-app.get('/api/stats/post', (req, res) => {
-    const post = db.data.posts;
-   
-    res.json({
-        count: post.length
-    });
 });
 
 app.listen(PORT, () => {

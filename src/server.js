@@ -25,16 +25,26 @@ const postSchema = z.object({
         error: 'Les tags doivent être un tableau de chaînes.'
     }).optional().default([]),
     author: requiredString("L'auteur est requis.")
+}, {
+    // Corps absent ou qui n'est pas un objet (ex. fetch sans Content-Type: application/json)
+    error: 'Le corps de la requête doit être un objet JSON (Content-Type: application/json).'
 });
 
-// Valide le corps de la requête : renvoie les données nettoyées ou une réponse 400
-function validatePost(req, res) {
+// Middleware : valide le corps de la requête.
+// - Valide: les données nettoyées sont ajoutées dans req.data.
+// - Invalide: fin de la requete avec une réponse 400.
+function validatePost(req, res, next) {
     const result = postSchema.safeParse(req.body);
     if (!result.success) {
-        res.status(400).json({ errors: z.flattenError(result.error).fieldErrors });
-        return null;
+        const { formErrors, fieldErrors } = z.flattenError(result.error);
+
+        if (formErrors.length > 0) {
+            return res.status(400).json({ error: formErrors.join(' ') });
+        }
+        return res.status(400).json({ errors: fieldErrors });
     }
-    return result.data;
+    req.data = result.data;
+    next();
 }
 
 // Schéma Zod des paramètres de pagination (query string)
@@ -103,13 +113,10 @@ app.get('/api/posts/:id', (req, res) => {
 });
 
 // POST /api/posts - Création d'un post
-app.post('/api/posts', async (req, res) => {
-    const data = validatePost(req, res);
-    if (!data) return;
-
+app.post('/api/posts', validatePost, async (req, res) => {
     const post = {
         id: uuidv4(),
-        ...data,
+        ...req.data,
         createdAt: new Date().toISOString(),
         updatedAt: null
     };
@@ -119,16 +126,13 @@ app.post('/api/posts', async (req, res) => {
 });
 
 // PUT /api/posts/:id - Modification d'un post
-app.put('/api/posts/:id', async (req, res) => {
-    const data = validatePost(req, res);
-    if (!data) return;
-
+app.put('/api/posts/:id', validatePost, async (req, res) => {
     const post = db.data.posts.find(p => p.id === req.params.id);
     if (!post) {
         return res.status(404).json({ error: 'Post introuvable.' });
     }
 
-    Object.assign(post, data, { updatedAt: new Date().toISOString() });
+    Object.assign(post, req.data, { updatedAt: new Date().toISOString() });
 
     await db.write();
     res.json(post);
@@ -143,6 +147,19 @@ app.delete('/api/posts/:id', async (req, res) => {
 
     await db.update(({ posts }) => posts.splice(index, 1));
     res.status(204).end();
+});
+
+// Route inconnue : 404 sans body
+app.use((_req, res) => {
+    res.status(404).end();
+});
+
+// Gestion des erreurs : JSON mal formé => 400 en JSON (au lieu de la page HTML d'Express)
+app.use((err, _req, res, next) => {
+    if (err.type === 'entity.parse.failed') {
+        return res.status(400).json({ error: 'Le corps de la requête contient un JSON invalide.' });
+    }
+    next(err);
 });
 
 app.listen(PORT, () => {

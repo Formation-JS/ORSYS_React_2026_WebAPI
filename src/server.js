@@ -10,7 +10,8 @@ const PORT = process.env.PORT ?? 3000;
 const db = await JSONFilePreset('data/db.json', { posts: [] });
 
 const app = express();
-app.use(cors());
+// "X-Total-Count" lisible par le client (fetch) depuis le navigateur
+app.use(cors({ exposedHeaders: ['X-Total-Count'] }));
 app.use(express.json());
 
 // Chaîne obligatoire et non vide (même message si absente, mauvais type ou vide)
@@ -36,9 +37,19 @@ function validatePost(req, res) {
     return result.data;
 }
 
-// GET /api/posts - Liste des posts
+// Schéma Zod des paramètres de pagination (query string)
+const paginationSchema = z.object({
+    offset: z.coerce.number().int().min(0).catch(0),
+    limit: z.coerce.number().int().min(1).catch(10)
+});
+
+// GET /api/posts?offset=0&limit=10 - Liste paginée des posts
 app.get('/api/posts', (req, res) => {
-    res.json(db.data.posts);
+    const { offset, limit } = paginationSchema.parse(req.query);
+    const { posts } = db.data;
+
+    res.set('X-Total-Count', posts.length);
+    res.json(posts.slice(offset, offset + limit));
 });
 
 // Renvoie la date ISO la plus récente pour un champ donné (null si aucune date)

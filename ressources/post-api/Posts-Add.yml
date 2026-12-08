@@ -1,0 +1,23 @@
+info:
+  name: Posts-Add
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: http://localhost:3000/api/posts
+  body:
+    type: json
+    data: |-
+      {
+        "title": "Demo",
+        "content": "Ceci est un exemple",
+        "author" : "Aurélien"
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

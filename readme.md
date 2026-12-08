@@ -8,4 +8,6 @@
 - Ajouter un post
 - Supprimer un post
 - Obtenir la liste des posts
-- Afficher le nombre de posts
+- Afficher les statistiques 
+  - Pour les posts
+  - Pour les auteurs
